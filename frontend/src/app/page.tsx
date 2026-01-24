@@ -15,11 +15,6 @@ export default function Home() {
   const [status, setStatus] = useState<string>("");
   const [run, setRun] = useState<WorkflowRun | null>(null);
 
-  const apiBase =
-    process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
-
-  console.log("API BASE:", apiBase);
-
   async function uploadAndRun() {
     if (!file) {
       setStatus("Select an image first.");
@@ -33,7 +28,7 @@ export default function Home() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const uploadRes = await fetch(`${apiBase}/upload`, {
+      const uploadRes = await fetch("/api/upload", {
         method: "POST",
         body: formData,
       });
@@ -46,7 +41,7 @@ export default function Home() {
       const uploadData = await uploadRes.json();
       setStatus("Starting workflow...");
 
-      const startRes = await fetch(`${apiBase}/workflows/start`, {
+      const startRes = await fetch("/api/workflows/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ document_id: uploadData.document_id }),
@@ -58,9 +53,9 @@ export default function Home() {
       }
 
       const startData = await startRes.json();
-      setStatus("Polling workflow status...");
+      setStatus("Fetching workflow result...");
 
-      const runRes = await fetch(`${apiBase}/workflows/${startData.run_id}`);
+      const runRes = await fetch(`/api/workflows/${startData.run_id}`);
       if (!runRes.ok) {
         const text = await runRes.text();
         throw new Error(text || "Failed to fetch workflow run");
@@ -109,7 +104,7 @@ export default function Home() {
 
         <div style={{ marginTop: 12 }}>{status}</div>
         <div style={{ marginTop: 8, fontSize: 12, opacity: 0.7 }}>
-          API base: {apiBase}
+          Using /api proxy (Next routes → Flask)
         </div>
       </div>
 
