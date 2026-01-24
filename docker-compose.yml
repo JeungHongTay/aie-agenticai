@@ -3,6 +3,8 @@ services:
     build: ./backend
     ports:
       - "8000:8000"
+    volumes:
+      - ./backend/uploads:/shared/uploads
 
   frontend:
     build: ./frontend
@@ -12,3 +14,12 @@ services:
       - "3000:3000"
     depends_on:
       - backend
+      
+  vlm:
+    build: ./services/vlm
+    environment:
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY}
+    volumes:
+      - ./backend/uploads:/shared/uploads
+    ports:
+      - "9000:9000"
