@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Flask / Python tooling
+.instance/
+.pytest_cache/
+.mypy_cache/
+ruff_cache/
+
+# Environment variables
+.env
+.env.*
+
+# Uploaded files (runtime data)
+uploads/
+data/
+
+# Logs
+*.log
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Docker
+*.pid
