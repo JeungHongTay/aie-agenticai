@@ -7,5 +7,8 @@ RUN pip install -U pip && pip install -r requirements.txt
 
 COPY src /app/src
 
+
+ENV PYTHONPATH=/app/src
+
 EXPOSE 8000
 CMD ["python", "src/app/main.py"]
