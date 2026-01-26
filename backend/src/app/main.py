@@ -356,14 +356,20 @@ def create_app():
         }
 
         return jsonify({"run_id": run_id})
-
+    
+    
     @app.post("/workflows/<run_id>/answer")
     def answer_workflow(run_id: str):
         run = runs.get(run_id)
         if not run:
             return jsonify({"error": "run not found"}), 404
 
-        data = request.get_json(force=True, silent=True) or {}
+        body = request.get_json(force=True, silent=True) or {}
+
+        # Accept both shapes:
+        # 1) { "location": "jurong" }
+        # 2) { "inputs": { "location": "jurong" } }
+        data = body.get("inputs") if isinstance(body.get("inputs"), dict) else body
 
         prev_result = run.get("result") or {}
         prev_state = prev_result.get("raw_graph_state") or {}
@@ -371,18 +377,19 @@ def create_app():
         if not prev_state:
             return jsonify({"error": "no saved graph state"}), 400
 
-        # merge user answers into previous graph state
         merged_state = dict(prev_state)
 
-        if "location" in data:
+        # Merge user answers
+        if "location" in data and data["location"] is not None:
             merged_state["location"] = str(data["location"]).strip()
 
-        if "supplier" in data:
+        if "supplier" in data and data["supplier"] is not None:
             merged_state["supplier"] = str(data["supplier"]).strip()
 
-        # re run graph
+        # Re run graph
         graph_out = graph.invoke(merged_state)
 
+        # Overwrite stored run result in the same UI friendly format
         run["status"] = "completed"
         run["result"] = {
             "vlm_extraction": prev_result.get("vlm_extraction"),
@@ -396,6 +403,46 @@ def create_app():
         runs[run_id] = run
 
         return jsonify(run)
+
+    # @app.post("/workflows/<run_id>/answer")
+    # def answer_workflow(run_id: str):
+    #     run = runs.get(run_id)
+    #     if not run:
+    #         return jsonify({"error": "run not found"}), 404
+
+    #     data = request.get_json(force=True, silent=True) or {}
+
+    #     prev_result = run.get("result") or {}
+    #     prev_state = prev_result.get("raw_graph_state") or {}
+
+    #     if not prev_state:
+    #         return jsonify({"error": "no saved graph state"}), 400
+
+    #     # merge user answers into previous graph state
+    #     merged_state = dict(prev_state)
+
+    #     if "location" in data:
+    #         merged_state["location"] = str(data["location"]).strip()
+
+    #     if "supplier" in data:
+    #         merged_state["supplier"] = str(data["supplier"]).strip()
+
+    #     # re run graph
+    #     graph_out = graph.invoke(merged_state)
+
+    #     run["status"] = "completed"
+    #     run["result"] = {
+    #         "vlm_extraction": prev_result.get("vlm_extraction"),
+    #         "agentic_result": graph_out.get("result"),
+    #         "flags": graph_out.get("flags", []),
+    #         "audit": graph_out.get("audit", []),
+    #         "required_fields": graph_out.get("required_fields", []),
+    #         "questions": graph_out.get("questions", []),
+    #         "raw_graph_state": graph_out,
+    #     }
+    #     runs[run_id] = run
+
+    #     return jsonify(run)
 
     @app.get("/workflows/<run_id>")
     def get_workflow(run_id: str):

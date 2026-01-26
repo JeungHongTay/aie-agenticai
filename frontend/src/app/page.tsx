@@ -592,10 +592,13 @@ export default function Home() {
   const agent = run?.result?.agentic_result;
   const flags = run?.result?.flags || [];
   const audit = run?.result?.audit || [];
-  const questions = run?.result?.questions || [];
   const graph = run?.result?.raw_graph_state || {};
 
-  const decision = agent?.decision;
+  const decision = run?.result?.agentic_result?.decision;
+  const reasons = run?.result?.agentic_result?.reasons ?? [];
+  const action = run?.result?.agentic_result?.action;
+  const questions = run?.result?.questions ?? [];
+
 
   const badgeVariant = useMemo(() => {
     if (!decision) return "neutral";
