@@ -8,8 +8,7 @@ services:
 
   frontend:
     build: ./frontend
-    environment:
-      - NEXT_PUBLIC_API_BASE_URL=http://backend:8000
+
     ports:
       - "3000:3000"
     depends_on:
@@ -23,3 +22,8 @@ services:
       - ./backend/uploads:/shared/uploads
     ports:
       - "9000:9000"
+  
+  supplier_master:
+    build: ./services/supplier_master
+    ports:
+      - "9100:9100"

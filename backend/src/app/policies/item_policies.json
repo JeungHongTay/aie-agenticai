@@ -1,0 +1,11 @@
+{
+  "rules": [
+    {
+      "category": "tyres",
+      "batch_multiple": 10,
+      "max_without_supervisor": 20,
+      "absolute_max": 100,
+      "requires_supervisor_over": 20
+    }
+  ]
+}
