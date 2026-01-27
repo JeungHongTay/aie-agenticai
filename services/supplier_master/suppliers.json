@@ -1,0 +1,22 @@
+{
+  "suppliers": {
+    "abc industrial supplies": {
+      "approved": true,
+      "risk": "low",
+      "country": "sg",
+      "aliases": ["ABC Industrial Supplies", "ABC Ind Supplies"]
+    },
+    "malaysia fasteners": {
+      "approved": true,
+      "risk": "medium",
+      "country": "my",
+      "aliases": ["Malaysia Fasteners Sdn Bhd"]
+    },
+    "nick cotton": {
+      "approved": false,
+      "risk": "high",
+      "country": "uk",
+      "aliases": ["Nick Cotton Ltd"]
+    }
+  }
+}

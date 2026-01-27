@@ -2,21 +2,12 @@
 
 import React, { useMemo, useState } from "react";
 import {
-  Upload,
   Play,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  FileText,
-  MapPin,
-  Package,
   ChevronDown,
   Loader2,
   Sparkles,
   Shield,
 } from "lucide-react";
-
-
 
 type AgentAction = {
   type: string;
@@ -27,6 +18,7 @@ type AgenticResult = {
   decision: "approved" | "needs_review" | "rejected";
   reasons: string[];
   action: AgentAction;
+  explanation?: string;
 };
 
 type Question = {
@@ -58,13 +50,13 @@ type WorkflowRun = {
   error?: string;
 };
 
-/* ---------------- Helpers ---------------- */
-
 function title(s: string) {
   return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/* ---------------- UI ---------------- */
+async function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 
 export default function Home() {
   const apiBase = "/api";
@@ -75,7 +67,6 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
 
-  // for answering questions
   const [locationAnswer, setLocationAnswer] = useState("");
 
   const agent = run?.result?.agentic_result;
@@ -85,9 +76,7 @@ export default function Home() {
 
   const decision = run?.result?.agentic_result?.decision;
   const reasons = run?.result?.agentic_result?.reasons ?? [];
-  const action = run?.result?.agentic_result?.action;
   const questions = run?.result?.questions ?? [];
-
 
   const badgeVariant = useMemo(() => {
     if (!decision) return "neutral";
@@ -98,7 +87,32 @@ export default function Home() {
 
   const locationQuestion = questions.find((q) => q.field === "location");
 
-  /* ---------------- Actions ---------------- */
+  const explanation =
+    run?.result?.agentic_result?.explanation ||
+    "";
+
+  async function pollRun(run_id: string) {
+    for (let i = 0; i < 120; i++) {
+      const runRes = await fetch(`${apiBase}/workflows/${run_id}`, { cache: "no-store" });
+      const data = (await runRes.json()) as WorkflowRun;
+
+      setRun(data);
+
+      if (data.status === "completed") {
+        setStatus("Completed");
+        return;
+      }
+      if (data.status === "failed") {
+        setStatus(`Failed: ${data.error || "unknown error"}`);
+        return;
+      }
+
+      setStatus(`Running... (${data.status})`);
+      await sleep(1000);
+    }
+
+    setStatus("Timed out waiting for workflow");
+  }
 
   async function uploadAndRun() {
     if (!file) return;
@@ -119,7 +133,7 @@ export default function Home() {
 
       const { document_id } = await uploadRes.json();
 
-      setStatus("Running agent...");
+      setStatus("Starting workflow...");
       const startRes = await fetch(`${apiBase}/workflows/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -129,11 +143,8 @@ export default function Home() {
 
       const { run_id } = await startRes.json();
 
-      const runRes = await fetch(`${apiBase}/workflows/${run_id}`);
-      const data = (await runRes.json()) as WorkflowRun;
-
-      setRun(data);
-      setStatus("Completed");
+      setStatus("Workflow started, polling...");
+      await pollRun(run_id);
     } catch (e: any) {
       setStatus(`Error: ${e.message}`);
     } finally {
@@ -148,20 +159,20 @@ export default function Home() {
     setStatus("Submitting answer...");
 
     try {
-      const res = await fetch(
-        `${apiBase}/workflows/${run.run_id}/answer`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ location: locationAnswer }),
-        }
-      );
-
-      if (!res.ok) throw new Error("Answer submit failed");
+      const res = await fetch(`${apiBase}/workflows/${run.run_id}/answer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ location: locationAnswer }),
+      });
 
       const updated = (await res.json()) as WorkflowRun;
       setRun(updated);
-      setStatus("Decision updated");
+
+      if (updated.status === "failed") {
+        setStatus(`Failed: ${updated.error || "unknown error"}`);
+      } else {
+        setStatus("Decision updated");
+      }
     } catch (e: any) {
       setStatus(`Error: ${e.message}`);
     } finally {
@@ -169,11 +180,8 @@ export default function Home() {
     }
   }
 
-  /* ---------------- Render ---------------- */
-
   return (
     <main className="min-h-screen bg-background">
-      {/* Header */}
       <header className="border-b bg-card/50">
         <div className="max-w-6xl mx-auto px-6 py-4 flex justify-between">
           <div className="flex items-center gap-3">
@@ -192,7 +200,6 @@ export default function Home() {
       </header>
 
       <div className="max-w-6xl mx-auto px-6 py-8 grid lg:grid-cols-2 gap-6">
-        {/* LEFT */}
         <div className="border rounded-xl p-6 bg-card">
           <h2 className="font-semibold mb-4">Document Ingestion</h2>
 
@@ -229,9 +236,17 @@ export default function Home() {
               )}
             </div>
           )}
+
+          {explanation && (
+            <div className="mt-6 p-4 rounded-lg border border-border bg-secondary/50">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                LLM Explanation
+              </div>
+              <p className="text-sm text-foreground whitespace-pre-wrap">{explanation}</p>
+            </div>
+          )}
         </div>
 
-        {/* RIGHT */}
         <div className="border rounded-xl p-6 bg-card">
           <h2 className="font-semibold mb-4 flex items-center gap-2">
             <Shield className="w-4 h-4" /> Decision
@@ -244,8 +259,7 @@ export default function Home() {
           {agent && (
             <>
               <div className="mb-3 text-sm">
-                Action: {title(agent.action.type)} (
-                {title(agent.action.status)})
+                Action: {title(agent.action.type)} ({title(agent.action.status)})
               </div>
 
               <div className="mb-3">

@@ -5,6 +5,12 @@ services:
       - "8000:8000"
     volumes:
       - ./backend/uploads:/shared/uploads
+    environment:
+      - LLM_URL=http://llm:9200
+    depends_on:
+      - llm
+      - vlm
+      - supplier_master
 
   frontend:
     build: ./frontend
@@ -27,3 +33,13 @@ services:
     build: ./services/supplier_master
     ports:
       - "9100:9100"
+    
+  llm:
+    build: ./services/llm
+    environment:
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY}
+      - LLM_MODEL=mistralai/mistral-nemotron
+    ports:
+      - "9200:9200"
+
+

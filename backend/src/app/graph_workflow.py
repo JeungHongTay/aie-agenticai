@@ -1,10 +1,20 @@
-from typing import TypedDict, List, Dict, Any
+from typing import TypedDict, List, Dict, Any, Optional
+import os
+import json
 import re
 import requests
 from langgraph.graph import StateGraph, END
 
-MAX_QTY_PER_LINE = 100
-ALLOWED_LOCATIONS = {"singapore", "malaysia", "jurong", "penang"}
+MAX_QTY_PER_LINE = int(os.getenv("MAX_QTY_PER_LINE", "20"))
+ALLOWED_LOCATIONS = {
+    x.strip().lower()
+    for x in os.getenv("ALLOWED_LOCATIONS", "singapore,malaysia,jurong,penang").split(",")
+    if x.strip()
+}
+
+LLM_URL = os.getenv("LLM_URL", "http://llm:9200")
+TRACE = os.getenv("TRACE", "1") == "1"
+
 
 class State(TypedDict, total=False):
     document_id: str
@@ -12,9 +22,11 @@ class State(TypedDict, total=False):
     raw_text: str
     confidence: float
 
+    doc_type: str
     supplier: str
     location: str
     items: List[Dict[str, Any]]
+    language: str
 
     flags: List[str]
     route: str
@@ -24,49 +36,112 @@ class State(TypedDict, total=False):
     required_fields: List[str]
     questions: List[Dict[str, Any]]
 
-def parse_fields(state: State) -> State:
+    translation: Dict[str, Any]
+
+
+def _log(msg: str):
+    if TRACE:
+        print(msg, flush=True)
+
+
+def _strip_code_fences(s: str) -> str:
+    s = (s or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", s)
+        s = re.sub(r"\s*```$", "", s)
+    return s.strip()
+
+
+def _safe_post_json(url: str, payload: Dict[str, Any], timeout: int) -> Optional[Dict[str, Any]]:
+    try:
+        r = requests.post(url, json=payload, timeout=timeout)
+        r.raise_for_status()
+        data = r.json()
+        return data if isinstance(data, dict) else None
+    except Exception as e:
+        _log(f"[http] POST {url} failed: {repr(e)}")
+        return None
+
+
+def llm_understanding(state: State) -> State:
     audit = state.get("audit", [])
-    audit.append("parse_fields")
+    audit.append("llm_understanding")
 
-    text = state.get("raw_text") or ""
+    flags = state.get("flags", [])
+    raw_text = state.get("raw_text") or ""
 
-    # If user already provided values (from /answer), do NOT overwrite them.
-    existing_supplier = (state.get("supplier") or "").strip()
-    existing_location = (state.get("location") or "").strip()
-    existing_items = state.get("items") or []
+    _log("\n[node] llm_understanding")
+    _log(f"[node] raw_text_preview: {(raw_text[:300] + '...') if len(raw_text) > 300 else raw_text}")
 
-    # Supplier parsing only if missing
-    supplier = existing_supplier
-    if not supplier:
-        m = re.search(r"SUPPLIER OR PAYEE\s*(.*)", text, re.IGNORECASE)
-        if m:
-            supplier = m.group(1).strip().split("\n")[0].strip()
-        if not supplier:
-            m2 = re.search(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b", text)
-            supplier = m2.group(1).strip() if m2 else ""
+    data = _safe_post_json(
+        f"{LLM_URL}/understand",
+        {"raw_text": raw_text},
+        timeout=120,
+    )
 
-    # Location parsing only if missing
-    location = existing_location
-    if not location:
-        for loc in ALLOWED_LOCATIONS:
-            if loc.lower() in text.lower():
-                location = loc
-                break
+    if not data:
+        flags.append("llm_understanding_failed")
+        state["flags"] = flags
+        state["audit"] = audit
+        return state
 
-    # Items parsing only if missing
-    items = existing_items
-    if not items:
-        items = []
-        for line in text.splitlines():
-            qty_match = re.search(r"\b(\d{1,4})\b", line)
-            if qty_match and ("ordered" in line.lower() or "qty" in line.lower()):
-                qty = int(qty_match.group(1))
-                items.append({"desc": line.strip(), "qty": qty})
+    state["doc_type"] = str(data.get("doc_type", "unknown"))
+    # state["supplier"] = str(data.get("supplier", "")).strip()
+    # state["location"] = str(data.get("location", "")).strip()
+    if not (state.get("supplier") or "").strip():
+        state["supplier"] = str(data.get("supplier", "")).strip()
 
-    state["supplier"] = supplier
-    state["location"] = location
-    state["items"] = items
+    if not (state.get("location") or "").strip():
+        state["location"] = str(data.get("location", "")).strip()
+
+    state["language"] = str(data.get("language", "unknown"))
+    state["items"] = data.get("items", []) or []
+
+    llm_conf = data.get("confidence", state.get("confidence", 1.0))
+    try:
+        state["confidence"] = float(llm_conf)
+    except Exception:
+        state["confidence"] = float(state.get("confidence", 1.0))
+
+    missing_fields = data.get("missing_fields", []) or []
+    required_fields: List[str] = []
+    questions: List[Dict[str, Any]] = []
+
+    if "supplier" in missing_fields or (not state.get("supplier")):
+        required_fields.append("supplier")
+        questions.append(
+            {
+                "field": "supplier",
+                "type": "text",
+                "prompt": "Enter supplier name",
+            }
+        )
+
+    if "location" in missing_fields or (not state.get("location")):
+        required_fields.append("location")
+        questions.append(
+            {
+                "field": "location",
+                "type": "select",
+                "prompt": "Select delivery location",
+                "options": sorted(list(ALLOWED_LOCATIONS)),
+            }
+        )
+
+    if "items" in missing_fields or not state.get("items"):
+        flags.append("no_items_detected")
+
+    state["required_fields"] = required_fields
+    state["questions"] = questions
+    state["flags"] = flags
     state["audit"] = audit
+
+    _log(f"[node] understood doc_type: {state.get('doc_type')}")
+    _log(f"[node] understood supplier: {state.get('supplier')}")
+    _log(f"[node] understood location: {state.get('location')}")
+    _log(f"[node] items_count: {len(state.get('items') or [])}")
+    _log(f"[node] required_fields: {required_fields}")
+
     return state
 
 
@@ -77,19 +152,21 @@ def supplier_lookup_tool(state: State) -> State:
     flags = state.get("flags", [])
     supplier = (state.get("supplier") or "").strip()
 
+    _log("\n[node] supplier_lookup_tool")
+    _log(f"[node] supplier: {supplier}")
+
     if not supplier:
-        flags.append("missing_supplier")
+        if "missing_supplier" not in flags:
+            flags.append("missing_supplier")
         state["flags"] = flags
         state["audit"] = audit
         return state
 
-    # You are calling supplier_master here.
-    # If you do not have that service running, this will always fail.
-    # For MVP you can replace it with reading a JSON file later.
     try:
         r = requests.get(f"http://supplier_master:9100/suppliers/{supplier}", timeout=10)
         data = r.json()
-    except Exception:
+    except Exception as e:
+        _log(f"[http] supplier_master lookup failed: {repr(e)}")
         flags.append("supplier_lookup_failed")
         state["flags"] = flags
         state["audit"] = audit
@@ -102,157 +179,179 @@ def supplier_lookup_tool(state: State) -> State:
 
     state["flags"] = flags
     state["audit"] = audit
+    _log(f"[node] supplier_master result: {data}")
+
     return state
+
 
 def policy_checks(state: State) -> State:
     audit = state.get("audit", [])
     audit.append("policy_checks")
 
-    # Re compute fresh each run so old flags do not stick
-    flags: List[str] = []
-    required_fields: List[str] = []
-    questions: List[Dict[str, Any]] = []
+    flags = state.get("flags", [])
 
-    # Confidence gate
+    _log("\n[node] policy_checks")
+
     conf = float(state.get("confidence", 1.0))
     if conf < 0.90:
         flags.append("low_confidence")
 
-    # Location check
     loc = (state.get("location") or "").strip().lower()
     if not loc:
         flags.append("missing_location")
-        required_fields.append("location")
-        questions.append({
-            "field": "location",
-            "type": "select",
-            "options": sorted(list(ALLOWED_LOCATIONS)),
-            "prompt": "Select delivery location",
-        })
-    elif loc not in {x.lower() for x in ALLOWED_LOCATIONS}:
+    elif loc not in ALLOWED_LOCATIONS:
         flags.append("invalid_location")
 
-    # Quantity policy
     items = state.get("items") or []
     if not items:
-        flags.append("no_items_detected")
+        if "no_items_detected" not in flags:
+            flags.append("no_items_detected")
     else:
         for it in items:
-            if int(it.get("qty", 0)) > MAX_QTY_PER_LINE:
-                flags.append("qty_exceeds_policy_limit")
-                break
+            try:
+                if int(it.get("qty", 0)) > MAX_QTY_PER_LINE:
+                    flags.append("qty_exceeds_policy_limit")
+                    break
+            except Exception:
+                continue
 
-    state["flags"] = flags
+    required_fields = state.get("required_fields", [])
+    questions = state.get("questions", [])
+
+    if "missing_location" in flags and "location" not in required_fields:
+        required_fields.append("location")
+        questions.append(
+            {
+                "field": "location",
+                "type": "select",
+                "prompt": "Select delivery location",
+                "options": sorted(list(ALLOWED_LOCATIONS)),
+            }
+        )
+
+    if "missing_supplier" in flags and "supplier" not in required_fields:
+        required_fields.append("supplier")
+        questions.append(
+            {
+                "field": "supplier",
+                "type": "text",
+                "prompt": "Enter supplier name",
+            }
+        )
+
     state["required_fields"] = required_fields
     state["questions"] = questions
+    state["flags"] = flags
     state["audit"] = audit
+
+    _log(f"[node] flags: {flags}")
+    _log(f"[node] required_fields: {required_fields}")
+
     return state
 
 
-
-def decide_route(state: State) -> State:
+def llm_decision(state: State) -> State:
     audit = state.get("audit", [])
-    audit.append("decide_route")
+    audit.append("llm_decision")
 
-    flags = state.get("flags", [])
-    required_fields = state.get("required_fields", [])
+    _log("\n[node] llm_decision")
 
-    # New: if we are missing required slots, ask user instead of just review
-    if required_fields:
-        state["route"] = "clarify"
+    payload = {
+        "doc_type": state.get("doc_type", "unknown"),
+        "supplier": state.get("supplier", ""),
+        "location": state.get("location", ""),
+        "language": state.get("language", "unknown"),
+        "confidence": state.get("confidence", 1.0),
+        "items": state.get("items", []),
+        "flags": state.get("flags", []),
+        "required_fields": state.get("required_fields", []),
+        "questions": state.get("questions", []),
+        "allowed_locations": sorted(list(ALLOWED_LOCATIONS)),
+        "max_qty_per_line": MAX_QTY_PER_LINE,
+    }
+
+    data = _safe_post_json(f"{LLM_URL}/decide", payload, timeout=120)
+    if not data:
+        # fallback deterministic route
+        flags = state.get("flags", [])
+        if state.get("required_fields"):
+            state["route"] = "clarify"
+        elif "supplier_not_found" in flags:
+            state["route"] = "reject"
+        elif flags:
+            state["route"] = "review"
+        else:
+            state["route"] = "approve"
         state["audit"] = audit
         return state
 
-    if "supplier_not_found" in flags:
-        state["route"] = "reject"
-    elif any(f in flags for f in [
-        "supplier_not_approved",
-        "qty_exceeds_policy_limit",
-        "low_confidence",
-        "invalid_location",
-        "missing_supplier",
-        "missing_location",
-        "supplier_lookup_failed",
-        "no_items_detected",
-    ]):
-        state["route"] = "review"
-    else:
-        state["route"] = "approve"
+    state["route"] = str(data.get("route", "review"))
+    result = {
+        "decision": data.get("decision", "needs_review"),
+        "reasons": data.get("reasons", state.get("flags", [])),
+        "required_fields": data.get("required_fields", state.get("required_fields", [])),
+        "questions": data.get("questions", state.get("questions", [])),
+        "action": data.get("action", {"type": "human_review", "status": "queued"}),
+        "translation": data.get("translation"),
+    }
+    state["result"] = result
+    state["translation"] = data.get("translation", {})
+    state["audit"] = audit
+
+    _log(f"[node] route: {state.get('route')}")
+    _log(f"[node] decision: {result.get('decision')}")
+    _log(f"[node] action: {result.get('action')}")
+    _log(f"[node] translation_keys: {list((state.get('translation') or {}).keys())}")
+
+    return state
+
+
+def llm_explanation(state: State) -> State:
+    audit = state.get("audit", [])
+    audit.append("llm_explanation")
+
+    _log("\n[node] llm_explanation")
+
+    res = state.get("result") or {}
+    decision = res.get("decision", "needs_review")
+
+    data = _safe_post_json(
+        f"{LLM_URL}/explain",
+        {
+            "decision": decision,
+            "flags": state.get("flags", []),
+            "supplier": state.get("supplier", ""),
+            "location": state.get("location", ""),
+            "items": state.get("items", []),
+        },
+        timeout=60,
+    )
+
+    if data and isinstance(data.get("explanation"), str) and data["explanation"].strip():
+        res["explanation"] = data["explanation"].strip()
+        state["result"] = res
 
     state["audit"] = audit
+    _log(f"[node] explanation_present: {bool((state.get('result') or {}).get('explanation'))}")
+
     return state
 
-def router(state: State) -> str:
-    return state.get("route", "review")
-
-def approve_path(state: State) -> State:
-    state["result"] = {
-        "decision": "approved",
-        "reasons": ["all checks passed"],
-        "action": {"type": "inventory_update", "status": "applied"},
-    }
-    return state
-
-def review_path(state: State) -> State:
-    state["result"] = {
-        "decision": "needs_review",
-        "reasons": state.get("flags", []),
-        "action": {"type": "human_review", "status": "queued"},
-    }
-    return state
-
-def reject_path(state: State) -> State:
-    state["result"] = {
-        "decision": "rejected",
-        "reasons": state.get("flags", []),
-        "action": {"type": "block_processing", "status": "stopped"},
-    }
-    return state
-
-def clarify_path(state: State) -> State:
-    # This is the Moveworks style behavior:
-    # Agent returns what it still needs from the user
-    state["result"] = {
-        "decision": "needs_review",
-        "reasons": state.get("flags", []),
-        "required_fields": state.get("required_fields", []),
-        "questions": state.get("questions", []),
-        "action": {"type": "request_user_input", "status": "waiting"},
-    }
-    return state
 
 def build_graph():
     g = StateGraph(State)
 
-    g.add_node("parse_fields", parse_fields)
+    g.add_node("llm_understanding", llm_understanding)
     g.add_node("supplier_lookup_tool", supplier_lookup_tool)
     g.add_node("policy_checks", policy_checks)
-    g.add_node("decide_route", decide_route)
+    g.add_node("llm_decision", llm_decision)
+    g.add_node("llm_explanation", llm_explanation)
 
-    g.add_node("approve_path", approve_path)
-    g.add_node("review_path", review_path)
-    g.add_node("reject_path", reject_path)
-    g.add_node("clarify_path", clarify_path)
+    g.set_entry_point("llm_understanding")
 
-    g.set_entry_point("parse_fields")
-    g.add_edge("parse_fields", "supplier_lookup_tool")
+    g.add_edge("llm_understanding", "supplier_lookup_tool")
     g.add_edge("supplier_lookup_tool", "policy_checks")
-    g.add_edge("policy_checks", "decide_route")
-
-    g.add_conditional_edges(
-        "decide_route",
-        router,
-        {
-            "approve": "approve_path",
-            "review": "review_path",
-            "reject": "reject_path",
-            "clarify": "clarify_path",
-        },
-    )
-
-    g.add_edge("approve_path", END)
-    g.add_edge("review_path", END)
-    g.add_edge("reject_path", END)
-    g.add_edge("clarify_path", END)
+    g.add_edge("policy_checks", "llm_decision")
+    g.add_edge("llm_decision", "llm_explanation")
+    g.add_edge("llm_explanation", END)
 
     return g.compile()
