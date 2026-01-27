@@ -86,8 +86,14 @@ def llm_understanding(state: State) -> State:
         return state
 
     state["doc_type"] = str(data.get("doc_type", "unknown"))
-    state["supplier"] = str(data.get("supplier", "")).strip()
-    state["location"] = str(data.get("location", "")).strip()
+    # state["supplier"] = str(data.get("supplier", "")).strip()
+    # state["location"] = str(data.get("location", "")).strip()
+    if not (state.get("supplier") or "").strip():
+        state["supplier"] = str(data.get("supplier", "")).strip()
+
+    if not (state.get("location") or "").strip():
+        state["location"] = str(data.get("location", "")).strip()
+
     state["language"] = str(data.get("language", "unknown"))
     state["items"] = data.get("items", []) or []
 
