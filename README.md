@@ -18,6 +18,8 @@ git clone https://github.com/JeungHongTay/aie-agenticai.git
 cd aie-agenticai
 ```
 
+you may notice that i have 3 branches - single source of truth - just use main the others were for development and testing that are unstable versions
+
 ### 2. Get NVIDIA API Key
 
 - Sign up or log in at [NVIDIA Developer Portal](https://developer.nvidia.com/)
