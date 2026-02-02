@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm
+  namespace: agentic-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: llm
+  template:
+    metadata:
+      labels:
+        app: llm
+    spec:
+      containers:
+        - name: llm
+          image: aie-agenticai-llm:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9200
+          env:
+            - name: LLM_MODEL
+              value: "mistralai/mistral-nemotron"
+            - name: NVIDIA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentic-ai-secrets
+                  key: NVIDIA_API_KEY
+          readinessProbe:
+            tcpSocket:
+              port: 9200
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 9200
+            initialDelaySeconds: 10
+            periodSeconds: 10

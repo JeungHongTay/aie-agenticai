@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supplier-master
+  namespace: agentic-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: supplier-master
+  template:
+    metadata:
+      labels:
+        app: supplier-master
+    spec:
+      containers:
+        - name: supplier-master
+          image: aie-agenticai-supplier-master:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9100
+          readinessProbe:
+            tcpSocket:
+              port: 9100
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 9100
+            initialDelaySeconds: 10
+            periodSeconds: 10

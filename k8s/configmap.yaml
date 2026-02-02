@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentic-ai-config
+  namespace: agentic-ai
+data:
+  LLM_URL: "http://llm:9200"
+  VLM_URL: "http://vlm:9000"
+  SUPPLIER_URL: "http://supplier-master:9100"

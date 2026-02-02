@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: supplier-master
+  namespace: agentic-ai
+spec:
+  selector:
+    app: supplier-master
+  ports:
+    - name: http
+      port: 9100
+      targetPort: 9100

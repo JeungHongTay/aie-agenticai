@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: vlm
+  namespace: agentic-ai
+spec:
+  selector:
+    app: vlm
+  ports:
+    - name: http
+      port: 9000
+      targetPort: 9000
