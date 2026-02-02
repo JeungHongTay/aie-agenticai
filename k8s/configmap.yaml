@@ -7,3 +7,5 @@ data:
   LLM_URL: "http://llm:9200"
   VLM_URL: "http://vlm:9000"
   SUPPLIER_URL: "http://supplier-master:9100"
+  SUPPLIER_MASTER_URL: "http://supplier-master:9100"
+  SUPPLIER_MASTER_BASE_URL: "http://supplier-master:9100"

@@ -146,6 +146,10 @@ def llm_understanding(state: State) -> State:
 
 
 def supplier_lookup_tool(state: State) -> State:
+    import os
+    import requests
+    from urllib.parse import quote
+
     audit = state.get("audit", [])
     audit.append("supplier_lookup_tool")
 
@@ -162,12 +166,23 @@ def supplier_lookup_tool(state: State) -> State:
         state["audit"] = audit
         return state
 
+    # Resolve supplier service base URL safely for Kubernetes / Docker
+    base_url = (
+        os.getenv("SUPPLIER_URL")
+        or os.getenv("SUPPLIER_MASTER_URL")
+        or os.getenv("SUPPLIER_MASTER_BASE_URL")
+        or "http://supplier-master:9100"
+    )
+
     try:
-        r = requests.get(f"http://supplier_master:9100/suppliers/{supplier}", timeout=10)
+        url = f"{base_url.rstrip('/')}/suppliers/{quote(supplier)}"
+        r = requests.get(url, timeout=10)
+        r.raise_for_status()
         data = r.json()
     except Exception as e:
-        _log(f"[http] supplier_master lookup failed: {repr(e)}")
-        flags.append("supplier_lookup_failed")
+        _log(f"[http] supplier lookup failed: {repr(e)}")
+        if "supplier_lookup_failed" not in flags:
+            flags.append("supplier_lookup_failed")
         state["flags"] = flags
         state["audit"] = audit
         return state
@@ -179,9 +194,10 @@ def supplier_lookup_tool(state: State) -> State:
 
     state["flags"] = flags
     state["audit"] = audit
-    _log(f"[node] supplier_master result: {data}")
+    _log(f"[node] supplier result: {data}")
 
     return state
+
 
 
 def policy_checks(state: State) -> State:
